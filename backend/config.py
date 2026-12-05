@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 10080
     app_env: str = "development"
     cors_origins: str = "http://localhost:3000"
+    cors_origin_regex: str = ""
     cookie_secure: bool = False
     ai_timeout_seconds: float = 20.0
     ai_max_retries: int = 2
@@ -98,6 +99,13 @@ class Settings(BaseSettings):
         if value is None or (isinstance(value, str) and not value.strip()):
             return "development"
         return str(value).strip().lower()
+
+    @field_validator("cors_origin_regex", mode="before")
+    @classmethod
+    def _validate_cors_origin_regex(cls, value: object) -> str:
+        if value is None:
+            return ""
+        return str(value).strip()
 
     @property
     def cors_origins_list(self) -> list[str]:

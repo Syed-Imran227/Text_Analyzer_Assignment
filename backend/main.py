@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env", override=False)
 
-from config import settings  # noqa: E402
+from config import Settings, settings  # noqa: E402
 from database import get_db  # noqa: E402
 from routers import auth, submissions  # noqa: E402
 from schemas import HealthResponse  # noqa: E402
@@ -31,49 +31,55 @@ OPENAPI_TAGS = [
     },
 ]
 
-app = FastAPI(
-    title="Text Analyzer API",
-    description=(
-        "FastAPI backend for submitting 10 text passages (150-250 words each) "
-        "and generating a <=100-word Gemini analysis.\n\n"
-        "For Swagger testing, call `POST /auth/signup` or `POST /auth/login` "
-        "and pass `access_token` via **Authorize**."
-    ),
-    version="1.0.0",
-    openapi_tags=OPENAPI_TAGS,
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/openapi.json",
-)
+def create_app(app_settings: Settings = settings) -> FastAPI:
+    application = FastAPI(
+        title="Text Analyzer API",
+        description=(
+            "FastAPI backend for submitting 10 text passages (150-250 words each) "
+            "and generating a <=100-word Gemini analysis.\n\n"
+            "For Swagger testing, call `POST /auth/signup` or `POST /auth/login` "
+            "and pass `access_token` via **Authorize**."
+        ),
+        version="1.0.0",
+        openapi_tags=OPENAPI_TAGS,
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
+    )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["*"],
-)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=app_settings.cors_origins_list,
+        allow_origin_regex=app_settings.cors_origin_regex or None,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
+    )
 
-app.include_router(auth.router)
-app.include_router(submissions.router)
+    application.include_router(auth.router)
+    application.include_router(submissions.router)
+
+    @application.get(
+        "/health",
+        response_model=HealthResponse,
+        tags=["System"],
+        summary="Health check",
+        responses={
+            200: {"description": "API and database are reachable."},
+            503: {"description": "Database check failed."},
+        },
+    )
+    def health_check(db: Session = Depends(get_db)) -> HealthResponse | JSONResponse:
+        try:
+            db.execute(text("SELECT 1"))
+            return HealthResponse(status="ok", database="connected")
+        except Exception:
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"status": "error", "database": "unavailable"},
+            )
+
+    return application
 
 
-@app.get(
-    "/health",
-    response_model=HealthResponse,
-    tags=["System"],
-    summary="Health check",
-    responses={
-        200: {"description": "API and database are reachable."},
-        503: {"description": "Database check failed."},
-    },
-)
-def health_check(db: Session = Depends(get_db)) -> HealthResponse | JSONResponse:
-    try:
-        db.execute(text("SELECT 1"))
-        return HealthResponse(status="ok", database="connected")
-    except Exception:
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={"status": "error", "database": "unavailable"},
-        )
+app = create_app()

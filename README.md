@@ -9,22 +9,22 @@ Full-stack web app where authenticated users submit 10 text passages (150-250 wo
 - Persists the submission, 10 passage rows, and analysis in a single database transaction only after Gemini returns a valid response, so upstream errors never leave orphaned rows.
 - Authenticates users with Argon2id password hashes (`pwdlib[argon2]`) and HS256 JWTs stored in `HttpOnly` cookies (also accepting `Authorization: Bearer` headers for Swagger UI testing).
 - Protects auth and submission endpoints with a PostgreSQL sliding-window rate limiter (`429` + `Retry-After`).
-- Keeps frontend and backend on one origin using Next.js `rewrites` in local dev and Vercel Services (`vercel.json`) in production.
+- Keeps frontend and backend on one origin via Next.js runtime proxy route handlers (`frontend/src/lib/proxy.ts`), so session cookies stay same-origin in local dev and on Render.
 
 ## Stack
 
 - **Frontend:** Next.js (App Router, TypeScript), React, Tailwind CSS, Vitest + React Testing Library
 - **Backend:** FastAPI (Python 3.13), SQLAlchemy 2.0, Alembic, Pydantic v2, PyJWT, `google-genai`
-- **Database:** Neon PostgreSQL (`psycopg` v3), with SQLite used in `pytest`
+- **Database:** PostgreSQL (`psycopg` v3; tested with Neon/Supabase/Render Postgres, SQLite in `pytest`)
 - **AI Model:** Google Gemini (`gemini-2.5-flash` by default, configurable via `GEMINI_MODEL`)
-- **Hosting:** Vercel Services (`vercel.json`)
+- **Hosting:** Render Blueprint (`render.yaml`, two free web services: `text-analyzer-api` + `text-analyzer-web`)
 
 ## Project Structure
 
 ```text
 Text_Analyzer_Assignment/
 ├── .gitignore
-├── vercel.json                      # Vercel Services routing (frontend + backend)
+├── render.yaml                      # Render Blueprint (API + Web free services)
 ├── README.md
 ├── docs/
 │   └── schema.md                    # Postgres ER diagram, constraints, indexes, scaling notes
@@ -44,19 +44,19 @@ Text_Analyzer_Assignment/
 │   ├── services/                    # word_count, security, rate_limit, ai_service
 │   └── tests/                       # pytest suite
 └── frontend/
-    ├── next.config.ts               # Local proxy rewrites to FastAPI
+    ├── next.config.ts
     ├── package.json
     ├── .env.example
     ├── src/
-    │   ├── app/                     # /, /login, /signup, /history, /history/[id]
+    │   ├── app/                     # App Router pages & runtime proxy route handlers
     │   ├── components/              # Navbar, TextBoxCard, AnalysisResultCard, etc.
-    │   └── lib/                     # wordCount, sampleTexts, api client, formatters
+    │   └── lib/                     # wordCount, sampleTexts, api client, proxy, formatters
     └── tests/                       # Vitest unit & component tests
 ```
 
 ## Local Setup
 
-Prerequisites: Python 3.13, Node.js 22+ and npm, a PostgreSQL database (Neon or local), and a Gemini API key.
+Prerequisites: Python 3.13, Node.js 22+ and npm, a PostgreSQL database (Neon, Supabase, Render, or local), and a Gemini API key.
 
 ### 1. Python virtual environment & backend packages
 
@@ -91,10 +91,11 @@ JWT_SECRET=replace-with-a-long-random-secret-key-at-least-32-chars
 JWT_EXPIRE_MINUTES=10080
 APP_ENV=development
 CORS_ORIGINS=http://localhost:3000
+CORS_ORIGIN_REGEX=
 COOKIE_SECURE=false
 ```
 
-`backend/config.py` automatically normalizes `postgres://` and `postgresql://` URLs (such as Neon connection strings) to `postgresql+psycopg://`.
+`backend/config.py` automatically normalizes `postgres://` and `postgresql://` URLs (such as Neon, Supabase, or Render Postgres connection strings) to `postgresql+psycopg://`.
 
 Copy `frontend/.env.example` to `frontend/.env.local`:
 
@@ -134,7 +135,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). In development, `frontend/next.config.ts` proxies `/auth/*`, `/submissions*`, `/docs`, `/redoc`, `/openapi.json`, and `/health` to `BACKEND_URL`, so session cookies stay same-origin.
+Open [http://localhost:3000](http://localhost:3000). Dynamic Next.js Route Handlers under `frontend/src/app/` (`/auth/[...path]`, `/submissions`, `/submissions/[...path]`, `/docs`, `/redoc`, `/openapi.json`, `/health`) forward API requests through `frontend/src/lib/proxy.ts` to `BACKEND_URL` at request time (defaulting to `http://127.0.0.1:8000` in development), keeping session cookies on the same origin.
 
 ## Running Tests
 
@@ -159,7 +160,7 @@ npm run build
 
 ## API & Swagger Docs
 
-FastAPI serves OpenAPI docs on the same origin:
+FastAPI serves OpenAPI docs on the unified origin via the frontend runtime proxy:
 
 - Swagger UI: [http://localhost:3000/docs](http://localhost:3000/docs) (`/docs`)
 - ReDoc: `/redoc`
@@ -179,22 +180,27 @@ FastAPI serves OpenAPI docs on the same origin:
 
 To test protected endpoints in Swagger UI, log in via `/auth/login` (or `/auth/signup`), copy `access_token` from the response, and click **Authorize**.
 
-## Deploying to Vercel
+## Deploying to Render (Blueprint)
 
-The root `vercel.json` configures Vercel Services to deploy `frontend/` (Next.js) and `backend/` (`main:app`) together under one domain.
+The root `render.yaml` Blueprint defines two free Render web services:
 
-1. Create a Neon PostgreSQL database and run `alembic upgrade head` against it.
-2. Import the repository in Vercel with the project root directory set to `.` so Vercel reads `vercel.json`.
-3. Set these environment variables in Vercel Project Settings:
-   - `DATABASE_URL`: Neon connection string (pooled endpoint with `?sslmode=require`)
-   - `GEMINI_API_KEY`: Google Gemini API key
-   - `GEMINI_MODEL`: `gemini-2.5-flash`
-   - `JWT_SECRET`: random secret (32+ characters)
-   - `JWT_EXPIRE_MINUTES`: `10080`
-   - `APP_ENV`: `production`
-   - `COOKIE_SECURE`: `true`
-   - `CORS_ORIGINS`: your deployed URL(s), comma-separated or JSON array (e.g. `https://your-app.vercel.app`)
-4. Deploy and check `/health` and `/docs`.
+- **`text-analyzer-api`** (`backend/`, Python 3.13.5): installs `requirements.txt`, runs `alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port $PORT`, and exposes `/health`.
+- **`text-analyzer-web`** (`frontend/`, Node 22.14.0): runs `npm ci && npm run build` and `npm run start -- -H 0.0.0.0 -p $PORT`.
+
+### Why a Next.js runtime proxy (`src/lib/proxy.ts`)
+
+`next.config.ts` `rewrites()` resolves `BACKEND_URL` at build time, which fails when service URLs are injected at runtime on Render. Instead, `frontend/src/lib/proxy.ts` (`proxyToBackend`) reads `process.env.BACKEND_URL` on each incoming request, forwards headers, bodies, query strings, and all `Set-Cookie` headers from `text-analyzer-api`, and returns `502` if the upstream API is still waking up (`503` if `BACKEND_URL` is missing in production).
+
+### Setup Steps
+
+1. **Create a PostgreSQL database** on [Neon](https://neon.tech), [Supabase](https://supabase.com), or Render Postgres, and copy the connection string (include `?sslmode=require` for Neon/Supabase). `backend/config.py` normalizes `postgres://` and `postgresql://` URLs automatically, and `text-analyzer-api`'s start command runs `alembic upgrade head` on startup.
+2. **Deploy Blueprint on Render:** Open the Render Dashboard -> **New** -> **Blueprint**, connect the GitHub repository, and confirm `render.yaml`.
+3. **Enter prompted secrets (`sync: false`)** for `text-analyzer-api`:
+   - `DATABASE_URL`: your PostgreSQL connection string
+   - `GEMINI_API_KEY`: your Google Gemini API key
+
+   The Blueprint automatically configures `GEMINI_MODEL=gemini-2.5-flash`, generates `JWT_SECRET`, sets `APP_ENV=production`, `COOKIE_SECURE=true`, `CORS_ORIGIN_REGEX=^https://text-analyzer.*\.onrender\.com$`, and wires `BACKEND_URL` on `text-analyzer-web` from `text-analyzer-api`'s `RENDER_EXTERNAL_URL`.
+4. **Verify:** Visit `https://<your-web-service>.onrender.com/health` and `/docs`. On Render's free tier, idle services spin down after ~15 minutes of inactivity, so the first request after sleep can take 30-60 seconds while the API container wakes up.
 
 ## Architecture Notes & Assumptions
 

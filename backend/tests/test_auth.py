@@ -112,3 +112,41 @@ def test_auth_rate_limit_enforces_10_per_5_min(client: TestClient) -> None:
     assert limited.status_code == 429
     assert "Retry-After" in limited.headers
     assert int(limited.headers["Retry-After"]) >= 1
+
+
+def test_cors_origin_regex_allows_matching_render_origin(db_session_factory) -> None:
+    from config import Settings
+    from database import get_db
+    from main import create_app
+
+    cfg = Settings(cors_origin_regex=r"  ^https://text-analyzer.*\.onrender\.com$  ")
+    assert cfg.cors_origin_regex == r"^https://text-analyzer.*\.onrender\.com$"
+
+    regex_app = create_app(cfg)
+
+    def _override_db():
+        db = db_session_factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    regex_app.dependency_overrides[get_db] = _override_db
+
+    with TestClient(regex_app) as regex_client:
+        allowed = regex_client.get(
+            "/health",
+            headers={"Origin": "https://text-analyzer-web.onrender.com"},
+        )
+        assert allowed.status_code == 200
+        assert (
+            allowed.headers.get("access-control-allow-origin")
+            == "https://text-analyzer-web.onrender.com"
+        )
+
+        disallowed = regex_client.get(
+            "/health",
+            headers={"Origin": "https://evil.example.com"},
+        )
+        assert disallowed.status_code == 200
+        assert "access-control-allow-origin" not in disallowed.headers

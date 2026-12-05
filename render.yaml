@@ -1,0 +1,44 @@
+services:
+  - type: web
+    name: text-analyzer-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.5"
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: "gemini-2.5-flash"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: APP_ENV
+        value: "production"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: CORS_ORIGIN_REGEX
+        value: "^https://text-analyzer.*\\.onrender\\.com$"
+
+  - type: web
+    name: text-analyzer-web
+    runtime: node
+    plan: free
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start -- -H 0.0.0.0 -p $PORT
+    envVars:
+      - key: NODE_ENV
+        value: "production"
+      - key: NODE_VERSION
+        value: "22.14.0"
+      - key: BACKEND_URL
+        fromService:
+          type: web
+          name: text-analyzer-api
+          envVarKey: RENDER_EXTERNAL_URL
