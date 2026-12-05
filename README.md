@@ -185,7 +185,7 @@ To test protected endpoints in Swagger UI, log in via `/auth/login` (or `/auth/s
 The root `render.yaml` Blueprint defines two free Render web services:
 
 - **`text-analyzer-api`** (`backend/`, Python 3.13.5): installs `requirements.txt`, runs `alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port $PORT`, and exposes `/health`.
-- **`text-analyzer-web`** (`frontend/`, Node 22.14.0): runs `npm ci && npm run build` and `npm run start -- -H 0.0.0.0 -p $PORT`.
+- **`text-analyzer-web`** (`frontend/`, Node 22.14.0): runs `npm ci --include=dev && npm run build` (including build-time `devDependencies` such as Tailwind CSS and TypeScript while `NODE_ENV=production`) and `npm run start -- -H 0.0.0.0 -p $PORT`.
 
 ### Why a Next.js runtime proxy (`src/lib/proxy.ts`)
 
