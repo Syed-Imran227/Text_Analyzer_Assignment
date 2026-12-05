@@ -16,7 +16,7 @@ Full-stack web app where authenticated users submit 10 text passages (150-250 wo
 - **Frontend:** Next.js (App Router, TypeScript), React, Tailwind CSS, Vitest + React Testing Library
 - **Backend:** FastAPI (Python 3.13), SQLAlchemy 2.0, Alembic, Pydantic v2, PyJWT, `google-genai`
 - **Database:** PostgreSQL (`psycopg` v3; tested with Neon/Supabase/Render Postgres, SQLite in `pytest`)
-- **AI Model:** Google Gemini (`gemini-2.5-flash` by default, configurable via `GEMINI_MODEL`)
+- **AI Model:** Google Gemini (`gemini-3.5-flash-lite` by default, configurable via `GEMINI_MODEL`)
 - **Hosting:** Render Blueprint (`render.yaml`, two free web services: `text-analyzer-api` + `text-analyzer-web`)
 
 ## Project Structure
@@ -86,7 +86,7 @@ Copy `backend/.env.example` to `backend/.env` and update the values:
 ```env
 DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/text_analyzer
 GEMINI_API_KEY=your-gemini-api-key-here
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 JWT_SECRET=replace-with-a-long-random-secret-key-at-least-32-chars
 JWT_EXPIRE_MINUTES=10080
 APP_ENV=development
@@ -199,7 +199,7 @@ The root `render.yaml` Blueprint defines two free Render web services:
    - `DATABASE_URL`: your PostgreSQL connection string
    - `GEMINI_API_KEY`: your Google Gemini API key
 
-   The Blueprint automatically configures `GEMINI_MODEL=gemini-2.5-flash`, generates `JWT_SECRET`, sets `APP_ENV=production`, `COOKIE_SECURE=true`, `CORS_ORIGIN_REGEX=^https://text-analyzer.*\.onrender\.com$`, and wires `BACKEND_URL` on `text-analyzer-web` from `text-analyzer-api`'s `RENDER_EXTERNAL_URL`.
+   The Blueprint automatically configures `GEMINI_MODEL=gemini-3.5-flash-lite`, generates `JWT_SECRET`, sets `APP_ENV=production`, `COOKIE_SECURE=true`, `CORS_ORIGIN_REGEX=^https://text-analyzer.*\.onrender\.com$`, and wires `BACKEND_URL` on `text-analyzer-web` from `text-analyzer-api`'s `RENDER_EXTERNAL_URL`.
 4. **Verify:** Visit `https://<your-web-service>.onrender.com/health` and `/docs`. On Render's free tier, idle services spin down after ~15 minutes of inactivity, so the first request after sleep can take 30-60 seconds while the API container wakes up.
 
 ## Architecture Notes & Assumptions

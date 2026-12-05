@@ -104,7 +104,7 @@ Combined Gemini output for a submission (1:1 with `submissions`).
 | `submission_id` | `UUID` | `NOT NULL UNIQUE REFERENCES submissions(id) ON DELETE CASCADE` | Enforces 1:1 link |
 | `analysis_text` | `TEXT` | `NOT NULL` | Output text (`<= 100` words) |
 | `word_count` | `INTEGER` | `NOT NULL` | Verified output word count |
-| `model_used` | `VARCHAR(100)` | `NOT NULL` | Gemini model ID (e.g. `gemini-2.5-flash`) |
+| `model_used` | `VARCHAR(100)` | `NOT NULL` | Gemini model ID (e.g. `gemini-3.5-flash-lite`) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Creation timestamp (UTC) |
 
 Constraints:

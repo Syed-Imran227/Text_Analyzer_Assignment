@@ -13,7 +13,7 @@ from google.genai import errors as genai_errors
 from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session
 
-from config import DEFAULT_DEV_DATABASE_URL, normalize_database_url
+from config import DEFAULT_DEV_DATABASE_URL, Settings, normalize_database_url
 from database import create_app_engine
 from models import Analysis, RateLimitEvent, Submission, SubmissionItem, User
 from services.ai_service import (
@@ -93,7 +93,7 @@ def test_create_submission_success_and_enforces_boundary_word_counts(
     mock_result = AnalysisResult(
         analysis_text=" ".join(f"summary{i}" for i in range(1, 86)) + ".",
         word_count=85,
-        model_used="gemini-2.5-flash",
+        model_used="gemini-3.5-flash-lite",
     )
 
     with patch("routers.submissions.analyze_passages", return_value=mock_result):
@@ -111,7 +111,7 @@ def test_create_submission_success_and_enforces_boundary_word_counts(
     assert body["items"][9]["position"] == 10
     assert body["items"][9]["word_count"] == 250
     assert body["analysis"]["word_count"] == 85
-    assert body["analysis"]["model_used"] == "gemini-2.5-flash"
+    assert body["analysis"]["model_used"] == "gemini-3.5-flash-lite"
 
     assert db_session.scalar(select(func.count(Submission.id))) == 1
     assert db_session.scalar(select(func.count(SubmissionItem.id))) == 10
@@ -163,7 +163,7 @@ def test_create_submission_rolls_back_when_db_commit_fails(
     bad_ai_result = AnalysisResult(
         analysis_text="too long",
         word_count=150,
-        model_used="gemini-2.5-flash",
+        model_used="gemini-3.5-flash-lite",
     )
     with patch("routers.submissions.analyze_passages", return_value=bad_ai_result):
         with pytest.raises(Exception):
@@ -185,9 +185,9 @@ def test_history_pagination_and_strict_user_isolation(client: TestClient) -> Non
     headers_a = {"Authorization": f"Bearer {token_a}"}
     headers_b = {"Authorization": f"Bearer {token_b}"}
 
-    mock_a1 = AnalysisResult(analysis_text="First analysis for A.", word_count=4, model_used="gemini-2.5-flash")
-    mock_a2 = AnalysisResult(analysis_text="Second analysis for A.", word_count=4, model_used="gemini-2.5-flash")
-    mock_b1 = AnalysisResult(analysis_text="Analysis for B.", word_count=3, model_used="gemini-2.5-flash")
+    mock_a1 = AnalysisResult(analysis_text="First analysis for A.", word_count=4, model_used="gemini-3.5-flash-lite")
+    mock_a2 = AnalysisResult(analysis_text="Second analysis for A.", word_count=4, model_used="gemini-3.5-flash-lite")
+    mock_b1 = AnalysisResult(analysis_text="Analysis for B.", word_count=3, model_used="gemini-3.5-flash-lite")
 
     with patch("routers.submissions.analyze_passages", side_effect=[mock_a1, mock_a2, mock_b1]):
         r1 = client.post("/submissions", json={"texts": make_valid_passages(155)}, headers=headers_a)
@@ -227,7 +227,7 @@ def test_submission_rate_limit_minute_and_hour(
 ) -> None:
     user_id, token = _signup_user(client, "ratelimit@example.com")
     headers = {"Authorization": f"Bearer {token}"}
-    mock_res = AnalysisResult(analysis_text="Ok summary.", word_count=2, model_used="gemini-2.5-flash")
+    mock_res = AnalysisResult(analysis_text="Ok summary.", word_count=2, model_used="gemini-3.5-flash-lite")
 
     with patch("routers.submissions.analyze_passages", return_value=mock_res):
         for _ in range(5):
@@ -273,7 +273,7 @@ def test_ai_service_retries_and_enforces_100_word_limit() -> None:
         res = analyze_passages(
             passages,
             api_key="test-key",
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             timeout_seconds=5.0,
             max_retries=2,
         )
@@ -319,7 +319,7 @@ def test_ai_service_retries_and_enforces_100_word_limit() -> None:
     api_err = genai_errors.APIError(400, {"error": {"message": "bad request"}}, None)
     with (
         patch("services.ai_service.time.sleep") as mock_sleep,
-        patch("services.ai_service._invoke_gemini_once", side_effect=api_err),
+        patch("services.ai_service._invoke_gemini_once", side_effect=api_err) as mock_invoke,
     ):
         with pytest.raises(AIUpstreamError) as exc_info:
             analyze_passages(
@@ -329,7 +329,9 @@ def test_ai_service_retries_and_enforces_100_word_limit() -> None:
                 max_retries=2,
             )
         assert exc_info.value.status_code == 502
+        assert "status 400" in str(exc_info.value)
         assert mock_sleep.call_count == 0
+        assert mock_invoke.call_count == 1
 
 
 def test_config_database_url_normalization() -> None:
@@ -389,7 +391,7 @@ def test_invoke_gemini_once_reserves_thinking_token_headroom() -> None:
         result = analyze_passages(
             make_valid_passages(),
             api_key="test-key",
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             timeout_seconds=10.0,
             max_retries=0,
         )
@@ -397,3 +399,124 @@ def test_invoke_gemini_once_reserves_thinking_token_headroom() -> None:
     assert result.word_count == 6
     call_kwargs = fake_client.models.generate_content.call_args.kwargs
     assert call_kwargs["config"].max_output_tokens == 2048
+
+
+def test_config_gemini_defaults_and_quote_stripping() -> None:
+    defaults = Settings(gemini_model="", gemini_api_key="")
+    assert defaults.gemini_model == "gemini-3.5-flash-lite"
+    assert defaults.gemini_api_key == ""
+
+    stripped = Settings(
+        gemini_model=' "gemini-3.6-flash" ',
+        gemini_api_key=" 'AIzaTestKey' ",
+    )
+    assert stripped.gemini_model == "gemini-3.6-flash"
+    assert stripped.gemini_api_key == "AIzaTestKey"
+
+
+def test_ai_service_model_fallback_on_unavailability() -> None:
+    passages = make_valid_passages()
+    not_found_err = genai_errors.APIError(
+        404, {"error": {"message": "models/gemini-2.5-flash is not found"}}, None
+    )
+
+    with (
+        patch("services.ai_service.time.sleep") as mock_sleep,
+        patch(
+            "services.ai_service._invoke_gemini_once",
+            side_effect=[not_found_err, "Fallback synthesis succeeded."],
+        ) as mock_invoke,
+    ):
+        result = analyze_passages(
+            passages,
+            api_key="test-key",
+            model="gemini-2.5-flash",
+            timeout_seconds=5.0,
+            max_retries=1,
+        )
+
+    assert mock_sleep.call_count == 0
+    assert result.model_used == "gemini-3.5-flash-lite"
+    assert result.analysis_text == "Fallback synthesis succeeded."
+    called_models = [c.kwargs["model"] for c in mock_invoke.call_args_list]
+    assert called_models == ["gemini-2.5-flash", "gemini-3.5-flash-lite"]
+
+    deprecated_err = genai_errors.APIError(
+        400, {"error": {"message": "This model is deprecated and no longer available"}}, None
+    )
+    with patch(
+        "services.ai_service._invoke_gemini_once",
+        side_effect=[deprecated_err, "Next fallback model output."],
+    ) as mock_invoke_dep:
+        dep_result = analyze_passages(
+            passages,
+            api_key="test-key",
+            model="gemini-3.5-flash-lite",
+            timeout_seconds=5.0,
+            max_retries=0,
+        )
+    assert dep_result.model_used == "gemini-3.6-flash"
+    assert [c.kwargs["model"] for c in mock_invoke_dep.call_args_list] == [
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+    ]
+
+    with patch("services.ai_service._invoke_gemini_once", side_effect=not_found_err):
+        with pytest.raises(AIUpstreamError) as exc_info:
+            analyze_passages(
+                passages,
+                api_key="test-key",
+                model="gemini-3.5-flash-lite",
+                timeout_seconds=5.0,
+                max_retries=0,
+            )
+        assert str(exc_info.value) == "Configured Gemini model was not found."
+
+
+def test_ai_service_safe_error_diagnostics() -> None:
+    passages = make_valid_passages()
+
+    auth_err = genai_errors.APIError(
+        401, {"error": {"message": "API key not valid"}}, None
+    )
+    with (
+        patch("services.ai_service.time.sleep") as mock_sleep,
+        patch("services.ai_service._invoke_gemini_once", side_effect=auth_err) as mock_invoke,
+    ):
+        with pytest.raises(AIUpstreamError) as exc_info:
+            analyze_passages(
+                passages,
+                api_key="secret-should-not-leak",
+                model="gemini-3.5-flash-lite",
+                timeout_seconds=5.0,
+                max_retries=2,
+            )
+        assert (
+            str(exc_info.value)
+            == "Gemini API key rejected (check GEMINI_API_KEY configuration)."
+        )
+        assert "secret-should-not-leak" not in str(exc_info.value)
+        assert mock_sleep.call_count == 0
+        assert mock_invoke.call_count == 1
+
+    quota_err = genai_errors.APIError(
+        429, {"error": {"message": "Quota exceeded"}}, None
+    )
+    with (
+        patch("services.ai_service.time.sleep") as mock_sleep,
+        patch("services.ai_service._invoke_gemini_once", side_effect=quota_err) as mock_invoke,
+    ):
+        with pytest.raises(AIUpstreamError) as quota_exc:
+            analyze_passages(
+                passages,
+                api_key="test-key",
+                model="gemini-3.5-flash-lite",
+                timeout_seconds=5.0,
+                max_retries=1,
+            )
+        assert (
+            str(quota_exc.value)
+            == "Gemini free-tier quota or rate limit reached. Please try again shortly."
+        )
+        assert mock_sleep.call_count == 1
+        assert mock_invoke.call_count == 2

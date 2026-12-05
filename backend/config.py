@@ -39,7 +39,7 @@ class Settings(BaseSettings):
 
     database_url: str = DEFAULT_DEV_DATABASE_URL
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     jwt_secret: str = DEFAULT_DEV_JWT_SECRET
     jwt_expire_minutes: int = 10080
     app_env: str = "development"
@@ -59,16 +59,17 @@ class Settings(BaseSettings):
     @field_validator("gemini_model", mode="before")
     @classmethod
     def _validate_gemini_model(cls, value: object) -> str:
-        if value is None or (isinstance(value, str) and not value.strip()):
-            return "gemini-2.5-flash"
-        return str(value).strip()
+        if value is None:
+            return "gemini-3.5-flash-lite"
+        cleaned = str(value).strip().strip("'\"").strip()
+        return cleaned or "gemini-3.5-flash-lite"
 
     @field_validator("gemini_api_key", mode="before")
     @classmethod
     def _validate_gemini_api_key(cls, value: object) -> str:
         if value is None:
             return ""
-        return str(value).strip()
+        return str(value).strip().strip("'\"").strip()
 
     @field_validator("jwt_secret", mode="before")
     @classmethod
